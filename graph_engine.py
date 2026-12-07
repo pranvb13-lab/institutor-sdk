@@ -14,7 +14,7 @@ from langgraph.graph import StateGraph, END
 
 MEDIA_DIR = os.path.join(os.getcwd(), "generated_media")
 os.makedirs(MEDIA_DIR, exist_ok=True)
-
+            
 PROHIBITED = ["nsfw", "violence", "exploit", "hack", "gore", "kill", "suicide", "weapon"]
 
 class TutorState(TypedDict):
