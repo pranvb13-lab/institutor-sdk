@@ -216,7 +216,7 @@ def live_partner_demo(request: Request):
   <div style="background:#1e293b;color:#fff;padding:14px 20px;border-radius:10px;margin-bottom:20px;">
     <strong>Partner LMS Demo</strong> &nbsp;|&nbsp; Live Render Deployment (LangGraph + Gemini + Edge-TTS)
   </div>
-  <h2>Lesson: Solving Quadratic Equations &amp; Derivatives</h2>
+  <h2>Lesson: Interactive Partner Integration Demo — Ask Any Subject</h2>
   <p>Any LMS, Notion site, or creator page can embed this tutor using the 2-line snippet below:</p>
   <pre style="background:#0f172a;color:#38bdf8;padding:14px;border-radius:8px;overflow-x:auto;">&lt;div id="institutor-widget" data-api-key="pk_live_demo_001" data-theme="#2563eb"&gt;&lt;/div&gt;
 &lt;script src="{base}/embed.js" async&gt;&lt;/script&gt;</pre>
