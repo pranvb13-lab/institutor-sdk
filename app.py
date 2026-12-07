@@ -209,12 +209,20 @@ def serve_sdk():
 @app.get("/", response_class=HTMLResponse)
 def live_partner_demo(request: Request):
     base = str(request.base_url).rstrip("/").replace("http://", "https://")
-    return f"""
-    <!DOCTYPE html>
-    <html>
-    <head><title>Institutor SDK — Live Partner LMS Integration Demo</title></head>
-    <body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:20px;background:#f8fafc;color:#0f172a;">
-      <div style="background:#1e293b;color:#fff;padding:14px 20px;border-radius:10px;margin-bottom:20px;">
-        <strong>Partner LMS Demo</strong> &nbsp;|&nbsp; Live Render Deployment (LangGraph + Gemini + Edge-TTS)
-      </div>
-      <h2>Lesson: Solving Quadratic Equations & Derivatives</h2>
+    return f"""<!DOCTYPE html>
+<html>
+<head><title>Institutor SDK — Live Partner LMS Integration Demo</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:20px;background:#f8fafc;color:#0f172a;">
+  <div style="background:#1e293b;color:#fff;padding:14px 20px;border-radius:10px;margin-bottom:20px;">
+    <strong>Partner LMS Demo</strong> &nbsp;|&nbsp; Live Render Deployment (LangGraph + Gemini + Edge-TTS)
+  </div>
+  <h2>Lesson: Solving Quadratic Equations &amp; Derivatives</h2>
+  <p>Any LMS, Notion site, or creator page can embed this tutor using the 2-line snippet below:</p>
+  <pre style="background:#0f172a;color:#38bdf8;padding:14px;border-radius:8px;overflow-x:auto;">&lt;div id="institutor-widget" data-api-key="pk_live_demo_001" data-theme="#2563eb"&gt;&lt;/div&gt;
+&lt;script src="{base}/embed.js" async&gt;&lt;/script&gt;</pre>
+  <div id="institutor-widget" data-api-key="pk_live_demo_001" data-theme="#2563eb" data-context="Algebra &amp; Calculus 101"></div>
+  <script src="{base}/embed.js" async></script>
+</body>
+</html>"""
+
+
