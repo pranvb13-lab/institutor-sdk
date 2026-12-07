@@ -100,10 +100,21 @@ def script_planner_node(state: TutorState) -> TutorState:
         mime = header.split(":")[1].split(";")[0]
         contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
 
-    # Automatically fails over across models if one hits a 503 traffic spike
-    candidate_models = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest"]
-    last_error = ""
+    # Dynamically fetch available Flash models supported on your API key
+    candidate_models = []
+    try:
+        for m in client.models.list():
+            name = m.name.replace("models/", "")
+            if "flash" in name and "image" not in name and "audio" not in name and "tts" not in name:
+                candidate_models.append(name)
+    except Exception:
+        pass
 
+    for fallback in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"]:
+        if fallback not in candidate_models:
+            candidate_models.append(fallback)
+
+    last_error = ""
     for model_name in candidate_models:
         try:
             res = client.models.generate_content(
@@ -119,7 +130,7 @@ def script_planner_node(state: TutorState) -> TutorState:
             last_error = f"{model_name}: {str(e)}"
             time.sleep(1)
 
-    return {**state, "is_safe": False, "error": f"All models busy right now. Last error: {last_error}"}
+    return {**state, "is_safe": False, "error": f"Models tried ({', '.join(candidate_models[:4])}). Last error: {last_error}"}
 
 def video_renderer_node(state: TutorState) -> TutorState:
     scenes = state.get("scenes", [])
