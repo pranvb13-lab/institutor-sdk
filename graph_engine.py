@@ -40,6 +40,30 @@ def _safe_rgb(color_str: str) -> tuple:
             return (37, 99, 235)
     return (37, 99, 235)
 
+def _extract_scenes(parsed) -> List[dict]:
+    """Safely extracts a list of valid scenes regardless of how Gemini nests the JSON."""
+    raw_list = []
+    if isinstance(parsed, list):
+        raw_list = parsed
+    elif isinstance(parsed, dict):
+        if isinstance(parsed.get("scenes"), list):
+            raw_list = parsed["scenes"]
+        else:
+            for val in parsed.values():
+                if isinstance(val, list) and len(val) > 0:
+                    raw_list = val
+                    break
+
+    clean_scenes = []
+    for idx, item in enumerate(raw_list):
+        if isinstance(item, dict):
+            spoken = str(item.get("spoken_audio") or item.get("audio") or item.get("narration") or item.get("text") or "").strip()
+            visual = str(item.get("visual_text") or item.get("visual") or item.get("summary") or spoken).strip()
+            title = str(item.get("title") or f"Step {idx + 1}").strip()
+            if spoken:
+                clean_scenes.append({"title": title, "visual_text": visual, "spoken_audio": spoken})
+    return clean_scenes
+
 def safety_guard_node(state: TutorState) -> TutorState:
     text = f"{state.get('question', '')} {state.get('follow_up', '')}".lower()
     if any(w in text for w in PROHIBITED):
@@ -82,13 +106,18 @@ def script_planner_node(state: TutorState) -> TutorState:
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
         )
         parsed = json.loads(res.text)
-        if parsed.get("scenes"):
-            return {**state, "scenes": parsed["scenes"]}
-        return {**state, "is_safe": False, "error": "Model returned empty scenes. Please try again."}
+        scenes = _extract_scenes(parsed)
+        if scenes:
+            return {**state, "scenes": scenes}
+        return {**state, "is_safe": False, "error": f"Could not parse scenes from model output: {res.text[:120]}"}
     except Exception as e:
         return {**state, "is_safe": False, "error": f"Gemini API Error: {str(e)}"}
 
 def video_renderer_node(state: TutorState) -> TutorState:
+    scenes = state.get("scenes", [])
+    if not scenes:
+        return {**state, "is_safe": False, "error": "No scenes generated to render."}
+
     prefix = "clarify" if state["mode"] == "clarify" else "lesson"
     filename = f"{prefix}_{uuid.uuid4().hex[:10]}.mp4"
     output_path = os.path.join(MEDIA_DIR, filename)
@@ -96,7 +125,7 @@ def video_renderer_node(state: TutorState) -> TutorState:
 
     clips, temp_audio = [], []
     try:
-        for idx, scene in enumerate(state["scenes"]):
+        for idx, scene in enumerate(scenes):
             audio_path = f"{output_path}_{idx}.mp3"
             temp_audio.append(audio_path)
 
@@ -104,7 +133,6 @@ def video_renderer_node(state: TutorState) -> TutorState:
             tts.save(audio_path)
             audio_clip = AudioFileClip(audio_path)
 
-            # Lightweight 854x480 HD slide (fits comfortably inside Render's 512MB RAM)
             img = Image.new("RGB", (854, 480), color=(15, 23, 42))
             draw = ImageDraw.Draw(img)
             draw.rectangle([0, 0, 854, 10], fill=accent_rgb)
@@ -118,7 +146,7 @@ def video_renderer_node(state: TutorState) -> TutorState:
                 badge_font = title_font = body_font = ImageFont.load_default()
 
             draw.text((75, 68), "INSTITUTOR AI TUTOR", fill=accent_rgb, font=badge_font)
-            draw.text((75, 105), scene.get("title", "Step")[:45], fill=(248, 250, 252), font=title_font)
+            draw.text((75, 105), scene["title"][:45], fill=(248, 250, 252), font=title_font)
 
             y = 165
             for line in textwrap.wrap(scene["visual_text"], width=48)[:5]:
