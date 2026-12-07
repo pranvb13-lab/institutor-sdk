@@ -1,0 +1,150 @@
+import os
+import json
+import uuid
+import base64
+import asyncio
+import textwrap
+import numpy as np
+from typing import TypedDict, List
+from PIL import Image, ImageDraw, ImageFont
+import edge_tts
+from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
+from google import genai
+from google.genai import types
+from langgraph.graph import StateGraph, END
+
+MEDIA_DIR = os.path.join(os.getcwd(), "generated_media")
+os.makedirs(MEDIA_DIR, exist_ok=True)
+
+PROHIBITED = ["nsfw", "violence", "exploit", "hack", "gore", "kill", "suicide", "weapon"]
+
+class TutorState(TypedDict):
+    mode: str
+    question: str
+    image_b64: str
+    follow_up: str
+    context: str
+    theme: str
+    is_safe: bool
+    error: str
+    scenes: List[dict]
+    video_filename: str
+
+def _safe_rgb(color_str: str) -> tuple:
+    if not color_str:
+        return (37, 99, 235)
+    c = str(color_str).strip()
+    if c.startswith("#") and len(c) >= 7:
+        try:
+            return tuple(int(c[i:i+2], 16) for i in (1, 3, 5))
+        except ValueError:
+            return (37, 99, 235)
+    return (37, 99, 235)
+
+def safety_guard_node(state: TutorState) -> TutorState:
+    text = f"{state.get('question', '')} {state.get('follow_up', '')}".lower()
+    if any(w in text for w in PROHIBITED):
+        return {**state, "is_safe": False, "error": "Blocked by Institutor Educational Safety Guardrails."}
+    return {**state, "is_safe": True, "error": ""}
+
+def script_planner_node(state: TutorState) -> TutorState:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return {**state, "is_safe": False, "error": "GEMINI_API_KEY is missing in Render Environment Variables."}
+
+    if state["mode"] == "clarify":
+        prompt = (
+            f"You are an expert tutor. A student paused a video explaining '{state['question']}' and asked: '{state['follow_up']}'. "
+            "Give a direct, concrete answer with specific examples or numbers. "
+            'Return ONLY valid JSON: {"scenes":[{"title":"Clarification","visual_text":"Direct takeaway (max 16 words)","spoken_audio":"Clear 2-3 sentence explanation answering the exact follow-up."}]}'
+        )
+    else:
+        prompt = (
+            f"You are an expert tutor. Teach the exact answer to: '{state['question']}'. "
+            f"Course context: '{state['context']}'. Be specific, concrete, and educational. "
+            "Return ONLY valid JSON with 3 concrete teaching steps: "
+            '{"scenes":['
+            '{"title":"Step 1: Core Concept","visual_text":"Exact definition or formula (max 15 words)","spoken_audio":"Clear 2-sentence explanation of the core concept."},'
+            '{"title":"Step 2: Worked Example","visual_text":"Concrete numbers/code/example (max 15 words)","spoken_audio":"Walk through a specific example step by step."},'
+            '{"title":"Step 3: Final Answer","visual_text":"Exact conclusion/answer (max 15 words)","spoken_audio":"State the final answer clearly."}]}'
+        )
+
+    try:
+        client = genai.Client(api_key=api_key)
+        contents = [prompt]
+        if state.get("image_b64") and "," in state["image_b64"]:
+            header, b64_data = state["image_b64"].split(",", 1)
+            mime = header.split(":")[1].split(";")[0]
+            contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
+
+        res = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=contents,
+            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
+        )
+        parsed = json.loads(res.text)
+        if parsed.get("scenes"):
+            return {**state, "scenes": parsed["scenes"]}
+        return {**state, "is_safe": False, "error": "Model returned empty scenes. Please try again."}
+    except Exception as e:
+        return {**state, "is_safe": False, "error": f"Gemini API Error: {str(e)}"}
+
+def video_renderer_node(state: TutorState) -> TutorState:
+    prefix = "clarify" if state["mode"] == "clarify" else "lesson"
+    filename = f"{prefix}_{uuid.uuid4().hex[:10]}.mp4"
+    output_path = os.path.join(MEDIA_DIR, filename)
+    accent_rgb = _safe_rgb(state.get("theme", "#2563eb"))
+
+    clips, temp_audio = [], []
+    for idx, scene in enumerate(state["scenes"]):
+        audio_path = f"{output_path}_{idx}.mp3"
+        temp_audio.append(audio_path)
+
+        communicate = edge_tts.Communicate(scene["spoken_audio"], voice="en-US-AndrewNeural")
+        asyncio.run(communicate.save(audio_path))
+        audio_clip = AudioFileClip(audio_path)
+
+        img = Image.new("RGB", (1280, 720), color=(15, 23, 42))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 0, 1280, 14], fill=accent_rgb)
+        draw.rounded_rectangle([70, 70, 1210, 650], radius=24, fill=(30, 41, 59), outline=(51, 65, 85), width=2)
+
+        try:
+            badge_font = ImageFont.load_default(size=20)
+            title_font = ImageFont.load_default(size=40)
+            body_font = ImageFont.load_default(size=32)
+        except TypeError:
+            badge_font = title_font = body_font = ImageFont.load_default()
+
+        draw.text((120, 110), "INSTITUTOR AI TUTOR", fill=accent_rgb, font=badge_font)
+        draw.text((120, 165), scene.get("title", "Step")[:45], fill=(248, 250, 252), font=title_font)
+
+        y = 255
+        for line in textwrap.wrap(scene["visual_text"], width=48)[:6]:
+            draw.text((120, y), line, fill=(203, 213, 225), font=body_font)
+            y += 48
+
+        clip = ImageClip(np.array(img)).set_duration(audio_clip.duration).set_audio(audio_clip)
+        clips.append(clip)
+
+    final = concatenate_videoclips(clips, method="compose")
+    final.write_videofile(output_path, fps=24, codec="libx264", audio_codec="aac", logger=None)
+
+    for c in clips:
+        c.close()
+    for f in temp_audio:
+        if os.path.exists(f):
+            os.remove(f)
+
+    return {**state, "video_filename": filename}
+
+workflow = StateGraph(TutorState)
+workflow.add_node("safety_guard", safety_guard_node)
+workflow.add_node("script_planner", script_planner_node)
+workflow.add_node("video_renderer", video_renderer_node)
+workflow.set_entry_point("safety_guard")
+workflow.add_conditional_edges("safety_guard", lambda s: "script_planner" if s["is_safe"] else END)
+workflow.add_edge("script_planner", "video_renderer")
+workflow.add_edge("video_renderer", END)
+
+tutor_graph = workflow.compile()
