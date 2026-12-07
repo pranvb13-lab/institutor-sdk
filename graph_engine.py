@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import uuid
 import base64
 import textwrap
@@ -14,7 +15,7 @@ from langgraph.graph import StateGraph, END
 
 MEDIA_DIR = os.path.join(os.getcwd(), "generated_media")
 os.makedirs(MEDIA_DIR, exist_ok=True)
-            
+
 PROHIBITED = ["nsfw", "violence", "exploit", "hack", "gore", "kill", "suicide", "weapon"]
 
 class TutorState(TypedDict):
@@ -92,26 +93,33 @@ def script_planner_node(state: TutorState) -> TutorState:
             '{"title":"Step 3: Key Takeaway","visual_text":"Exact conclusion (max 14 words)","spoken_audio":"State the final answer clearly."}]}'
         )
 
-    try:
-        client = genai.Client(api_key=api_key)
-        contents = [prompt]
-        if state.get("image_b64") and "," in state["image_b64"]:
-            header, b64_data = state["image_b64"].split(",", 1)
-            mime = header.split(":")[1].split(";")[0]
-            contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
+    client = genai.Client(api_key=api_key)
+    contents = [prompt]
+    if state.get("image_b64") and "," in state["image_b64"]:
+        header, b64_data = state["image_b64"].split(",", 1)
+        mime = header.split(":")[1].split(";")[0]
+        contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
 
-        res = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=contents,
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
-        )
-        parsed = json.loads(res.text)
-        scenes = _extract_scenes(parsed)
-        if scenes:
-            return {**state, "scenes": scenes}
-        return {**state, "is_safe": False, "error": f"Could not parse scenes from model output: {res.text[:120]}"}
-    except Exception as e:
-        return {**state, "is_safe": False, "error": f"Gemini API Error: {str(e)}"}
+    # Automatically fails over across models if one hits a 503 traffic spike
+    candidate_models = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest"]
+    last_error = ""
+
+    for model_name in candidate_models:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
+            )
+            parsed = json.loads(res.text)
+            scenes = _extract_scenes(parsed)
+            if scenes:
+                return {**state, "scenes": scenes}
+        except Exception as e:
+            last_error = f"{model_name}: {str(e)}"
+            time.sleep(1)
+
+    return {**state, "is_safe": False, "error": f"All models busy right now. Last error: {last_error}"}
 
 def video_renderer_node(state: TutorState) -> TutorState:
     scenes = state.get("scenes", [])
@@ -183,4 +191,3 @@ workflow.add_conditional_edges("script_planner", lambda s: "video_renderer" if s
 workflow.add_edge("video_renderer", END)
 
 tutor_graph = workflow.compile()
-
