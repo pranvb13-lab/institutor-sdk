@@ -2,12 +2,11 @@ import os
 import json
 import uuid
 import base64
-import asyncio
 import textwrap
 import numpy as np
 from typing import TypedDict, List
 from PIL import Image, ImageDraw, ImageFont
-import edge_tts
+from gtts import gTTS
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
 from google import genai
 from google.genai import types
@@ -55,18 +54,18 @@ def script_planner_node(state: TutorState) -> TutorState:
     if state["mode"] == "clarify":
         prompt = (
             f"You are an expert tutor. A student paused a video explaining '{state['question']}' and asked: '{state['follow_up']}'. "
-            "Give a direct, concrete answer with specific examples or numbers. "
-            'Return ONLY valid JSON: {"scenes":[{"title":"Clarification","visual_text":"Direct takeaway (max 16 words)","spoken_audio":"Clear 2-3 sentence explanation answering the exact follow-up."}]}'
+            "Give a direct, concrete answer with specific examples. "
+            'Return ONLY valid JSON: {"scenes":[{"title":"Clarification","visual_text":"Direct takeaway (max 15 words)","spoken_audio":"Clear 2-sentence explanation answering the follow-up."}]}'
         )
     else:
         prompt = (
             f"You are an expert tutor. Teach the exact answer to: '{state['question']}'. "
-            f"Course context: '{state['context']}'. Be specific, concrete, and educational. "
+            f"Context: '{state['context']}'. Be specific, concrete, and educational. "
             "Return ONLY valid JSON with 3 concrete teaching steps: "
             '{"scenes":['
-            '{"title":"Step 1: Core Concept","visual_text":"Exact definition or formula (max 15 words)","spoken_audio":"Clear 2-sentence explanation of the core concept."},'
-            '{"title":"Step 2: Worked Example","visual_text":"Concrete numbers/code/example (max 15 words)","spoken_audio":"Walk through a specific example step by step."},'
-            '{"title":"Step 3: Final Answer","visual_text":"Exact conclusion/answer (max 15 words)","spoken_audio":"State the final answer clearly."}]}'
+            '{"title":"Step 1: Core Concept","visual_text":"Exact definition or rule (max 14 words)","spoken_audio":"Clear 2-sentence explanation of the core concept."},'
+            '{"title":"Step 2: Worked Example","visual_text":"Concrete example or numbers (max 14 words)","spoken_audio":"Walk through a specific example step by step."},'
+            '{"title":"Step 3: Key Takeaway","visual_text":"Exact conclusion (max 14 words)","spoken_audio":"State the final answer clearly."}]}'
         )
 
     try:
@@ -96,45 +95,52 @@ def video_renderer_node(state: TutorState) -> TutorState:
     accent_rgb = _safe_rgb(state.get("theme", "#2563eb"))
 
     clips, temp_audio = [], []
-    for idx, scene in enumerate(state["scenes"]):
-        audio_path = f"{output_path}_{idx}.mp3"
-        temp_audio.append(audio_path)
+    try:
+        for idx, scene in enumerate(state["scenes"]):
+            audio_path = f"{output_path}_{idx}.mp3"
+            temp_audio.append(audio_path)
 
-        communicate = edge_tts.Communicate(scene["spoken_audio"], voice="en-US-AndrewNeural")
-        asyncio.run(communicate.save(audio_path))
-        audio_clip = AudioFileClip(audio_path)
+            tts = gTTS(text=scene["spoken_audio"], lang="en")
+            tts.save(audio_path)
+            audio_clip = AudioFileClip(audio_path)
 
-        img = Image.new("RGB", (1280, 720), color=(15, 23, 42))
-        draw = ImageDraw.Draw(img)
-        draw.rectangle([0, 0, 1280, 14], fill=accent_rgb)
-        draw.rounded_rectangle([70, 70, 1210, 650], radius=24, fill=(30, 41, 59), outline=(51, 65, 85), width=2)
+            # Lightweight 854x480 HD slide (fits comfortably inside Render's 512MB RAM)
+            img = Image.new("RGB", (854, 480), color=(15, 23, 42))
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([0, 0, 854, 10], fill=accent_rgb)
+            draw.rounded_rectangle([40, 40, 814, 440], radius=18, fill=(30, 41, 59), outline=(51, 65, 85), width=2)
 
-        try:
-            badge_font = ImageFont.load_default(size=20)
-            title_font = ImageFont.load_default(size=40)
-            body_font = ImageFont.load_default(size=32)
-        except TypeError:
-            badge_font = title_font = body_font = ImageFont.load_default()
+            try:
+                badge_font = ImageFont.load_default(size=16)
+                title_font = ImageFont.load_default(size=28)
+                body_font = ImageFont.load_default(size=22)
+            except TypeError:
+                badge_font = title_font = body_font = ImageFont.load_default()
 
-        draw.text((120, 110), "INSTITUTOR AI TUTOR", fill=accent_rgb, font=badge_font)
-        draw.text((120, 165), scene.get("title", "Step")[:45], fill=(248, 250, 252), font=title_font)
+            draw.text((75, 68), "INSTITUTOR AI TUTOR", fill=accent_rgb, font=badge_font)
+            draw.text((75, 105), scene.get("title", "Step")[:45], fill=(248, 250, 252), font=title_font)
 
-        y = 255
-        for line in textwrap.wrap(scene["visual_text"], width=48)[:6]:
-            draw.text((120, y), line, fill=(203, 213, 225), font=body_font)
-            y += 48
+            y = 165
+            for line in textwrap.wrap(scene["visual_text"], width=48)[:5]:
+                draw.text((75, y), line, fill=(203, 213, 225), font=body_font)
+                y += 34
 
-        clip = ImageClip(np.array(img)).set_duration(audio_clip.duration).set_audio(audio_clip)
-        clips.append(clip)
+            clip = ImageClip(np.array(img)).set_duration(audio_clip.duration).set_audio(audio_clip)
+            clips.append(clip)
 
-    final = concatenate_videoclips(clips, method="compose")
-    final.write_videofile(output_path, fps=24, codec="libx264", audio_codec="aac", logger=None)
-
-    for c in clips:
-        c.close()
-    for f in temp_audio:
-        if os.path.exists(f):
-            os.remove(f)
+        final = concatenate_videoclips(clips, method="compose")
+        final.write_videofile(output_path, fps=15, codec="libx264", audio_codec="aac", preset="ultrafast", logger=None)
+    except Exception as e:
+        return {**state, "is_safe": False, "error": f"Video Render Error: {str(e)}"}
+    finally:
+        for c in clips:
+            try:
+                c.close()
+            except Exception:
+                pass
+        for f in temp_audio:
+            if os.path.exists(f):
+                os.remove(f)
 
     return {**state, "video_filename": filename}
 
