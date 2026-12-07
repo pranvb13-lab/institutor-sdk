@@ -101,7 +101,7 @@ def script_planner_node(state: TutorState) -> TutorState:
             contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
 
         res = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-2.0-flash",
             contents=contents,
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
         )
@@ -176,9 +176,11 @@ workflow = StateGraph(TutorState)
 workflow.add_node("safety_guard", safety_guard_node)
 workflow.add_node("script_planner", script_planner_node)
 workflow.add_node("video_renderer", video_renderer_node)
+
 workflow.set_entry_point("safety_guard")
 workflow.add_conditional_edges("safety_guard", lambda s: "script_planner" if s["is_safe"] else END)
-workflow.add_edge("script_planner", "video_renderer")
+workflow.add_conditional_edges("script_planner", lambda s: "video_renderer" if s["is_safe"] else END)
 workflow.add_edge("video_renderer", END)
 
 tutor_graph = workflow.compile()
+
