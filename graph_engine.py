@@ -101,7 +101,7 @@ def script_planner_node(state: TutorState) -> TutorState:
             contents.append(types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime))
 
         res = client.models.generate_content(
-            model="gemini-2.0-flash",
+            model="gemini-3.8-flash",
             contents=contents,
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3)
         )
